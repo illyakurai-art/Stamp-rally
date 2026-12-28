@@ -8,7 +8,6 @@ import * as VisuallyHidden from "@radix-ui/react-visually-hidden";
 import { adminRedeem, getUserStamps } from "@/app/actions/admin-redeem";
 import type { RedeemResult } from "@/app/actions/admin-redeem";
 import { resetUserPassword } from "@/app/actions/reset-password";
-import { saveRedeemCards } from "@/app/actions/save-redeem-cards";
 import { getUserRedeemCards } from "@/app/actions/get-user-redeem-cards";
 import type { RedeemCardEntry } from "@/app/actions/get-user-redeem-cards";
 import type { AssignedCard } from "@/components/admin/redeem-flow";
@@ -302,8 +301,6 @@ export function AdminUserModal({ userId, nickname, stampCount, open, initialView
   const [redeemCardsOpen, setRedeemCardsOpen] = useState(false);
   const [redeemCards, setRedeemCards] = useState<RedeemCardEntry[]>([]);
   const [redeemCardsLoading, setRedeemCardsLoading] = useState(false);
-  const flowSubtractedIdsRef = useRef<string[]>([]);
-  const flowCompletedRef = useRef(false);
   const assignedCardsRef = useRef<AssignedCard[]>([]);
   const [isPending, startTransition] = useTransition();
   const router = useRouter();
@@ -311,16 +308,6 @@ export function AdminUserModal({ userId, nickname, stampCount, open, initialView
   const tier = getTier(stampCount);
 
   const handleClose = () => {
-    if (!flowCompletedRef.current && flowSubtractedIdsRef.current.length > 0) {
-      const ids = [...flowSubtractedIdsRef.current];
-      flowSubtractedIdsRef.current = [];
-      fetch("/api/restore-stand-cards", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ artist_ids: ids }),
-        keepalive: true,
-      });
-    }
     onClose();
     setTimeout(() => { setView("main"); setStamps(null); setResult(null); }, 300);
     if (result?.success) router.refresh();
@@ -348,16 +335,23 @@ export function AdminUserModal({ userId, nickname, stampCount, open, initialView
   };
 
   const handleRedeem = () => {
+    if (!tier) return;
+    const cards = assignedCardsRef.current;
+    assignedCardsRef.current = [];
     startTransition(async () => {
-      const res = await adminRedeem(userId);
+      let res: RedeemResult;
+      try {
+        res = await adminRedeem(userId, tier.stamps, cards);
+      } catch {
+        // Rete caduta: il riscatto può essere riuscito anche senza risposta
+        res = {
+          success: false,
+          error: "Connessione interrotta. Ricarica la pagina e controlla i timbri dell'utente prima di riprovare.",
+        };
+      }
       setResult(res);
       setView("result");
       if (res.success) {
-        // Salva le card assegnate
-        if (assignedCardsRef.current.length > 0) {
-          await saveRedeemCards(userId, assignedCardsRef.current);
-          assignedCardsRef.current = [];
-        }
         router.refresh();
         // Delay broadcast per permettere alla pagina /scan/result dell'utente
         // di chiudersi/redirigere prima che arrivi la notifica su /protected
@@ -561,8 +555,6 @@ export function AdminUserModal({ userId, nickname, stampCount, open, initialView
                   onSuccess={handleRedeemFlowSuccess}
                   onCancel={() => setView("main")}
                   onCardsAssigned={handleCardsAssigned}
-                  subtractedIdsRef={flowSubtractedIdsRef}
-                  completedRef={flowCompletedRef}
                 />
               ) : (
                 <div className="flex flex-col gap-4">

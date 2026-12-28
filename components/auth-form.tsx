@@ -1,11 +1,11 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { Suspense, useState, useEffect, useRef } from "react";
+import { useSearchParams } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { checkNicknameAvailable } from "@/app/actions/check-nickname";
-import { useRouter } from "next/navigation";
 import { useI18n } from "@/lib/i18n/context";
-import { Eye, EyeOff } from "lucide-react";
+import { Eye, EyeOff, Stamp } from "lucide-react";
 import { TextShimmer } from "@/components/motion/text-shimmer";
 import { TextMorph } from "@/components/motion/text-morph";
 
@@ -14,11 +14,30 @@ function nicknameToFakeEmail(nickname: string): string {
   return `${safe}@stamprally.local`;
 }
 
+// Navigazione completa: /auth/continue assegna l'eventuale timbro in sospeso
+function goAfterAuth() {
+  window.location.assign("/auth/continue");
+}
+
+// Avviso per chi arriva da una scansione senza essere loggato
+function PendingStampNotice() {
+  const { t } = useI18n();
+  if (useSearchParams().get("scan") !== "1") return null;
+  return (
+    <div
+      role="status"
+      className="flex items-center gap-3 rounded-lg border border-[#7d4d7f]/40 bg-[#D4B3E3]/40 px-4 py-3 text-sm font-semibold text-[#5a3d60]"
+    >
+      <Stamp className="h-5 w-5 shrink-0" aria-hidden="true" />
+      <span className="leading-snug">{t("pending_stamp_notice")}</span>
+    </div>
+  );
+}
+
 type NicknameStatus = "idle" | "checking" | "available" | "taken";
 
 export function AuthForm() {
   const { t } = useI18n();
-  const router = useRouter();
 
   const [nickname, setNickname] = useState("");
   const [password, setPassword] = useState("");
@@ -142,7 +161,7 @@ export function AuthForm() {
           });
         }
 
-        router.push("/protected");
+        goAfterAuth();
       } catch (err: unknown) {
         setError(err instanceof Error ? err.message : t("error_occurred"));
       } finally {
@@ -184,7 +203,7 @@ export function AuthForm() {
             password: effectivePassword,
           });
           if (!retryError) {
-            router.push("/protected");
+            goAfterAuth();
             return;
           }
           setNicknameStatus("taken");
@@ -196,7 +215,7 @@ export function AuthForm() {
           password: effectivePassword,
         });
         if (loginError) throw loginError;
-        router.push("/protected");
+        goAfterAuth();
       } catch (err: unknown) {
         setError(err instanceof Error ? err.message : t("error_occurred"));
       } finally {
@@ -244,6 +263,10 @@ export function AuthForm() {
           {t("auth_description")}
         </p>
       </div>
+
+      <Suspense fallback={null}>
+        <PendingStampNotice />
+      </Suspense>
 
       <form onSubmit={handleSubmit} className="flex flex-col gap-5">
         {/* Nickname */}

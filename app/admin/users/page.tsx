@@ -3,6 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { AdminUsersList, type UserEntry } from "@/components/admin-users-list";
 import { getEffectiveStampCount, SECRET_PAIRS } from "@/lib/secret-pairs";
 import { getEditionDates } from "@/lib/editions";
+import { fetchAll } from "@/lib/fetch-all";
 
 async function UsersContent() {
   const supabase = await createClient();
@@ -19,39 +20,36 @@ async function UsersContent() {
     );
   }
 
-  // Recuperiamo profili e artisti in parallelo
-  const [profilesRes, artistsRes] = await Promise.all([
-    supabase
-      .from("profiles")
-      .select("id, nickname, display_id, created_at")
-      .eq("role", "visitor")
-      .order("nickname", { ascending: true }),
+  // Recuperiamo profili, artisti e timbri in parallelo
+  const [profiles, artistsRes, stamps] = await Promise.all([
+    fetchAll((from, to) =>
+      supabase
+        .from("profiles")
+        .select("id, nickname, display_id, created_at")
+        .eq("role", "visitor")
+        .order("nickname", { ascending: true })
+        .order("id")
+        .range(from, to)
+    ),
     supabase
       .from("artists")
       .select("display_id, name")
       .gte("created_at", edition.start)
       .lte("created_at", edition.end),
-  ]);
-
-  const profiles = profilesRes.data ?? [];
-  const allArtists = artistsRes.data ?? [];
-
-  const displayIds = profiles
-    .map((u) => u.display_id)
-    .filter(Boolean) as string[];
-
-  // Timbri filtrati per edizione corrente
-  const allStamps = displayIds.length > 0
-    ? await supabase
+    // Timbri filtrati per edizione corrente
+    fetchAll((from, to) =>
+      supabase
         .from("stamps")
         .select("user_id, artist_id")
-        .in("user_id", displayIds)
         .eq("redeemed", false)
         .gte("stamped_at", edition.start)
         .lte("stamped_at", edition.end)
-    : { data: [] as { user_id: string; artist_id: string }[] };
+        .order("id")
+        .range(from, to)
+    ),
+  ]);
 
-  const stamps = allStamps.data ?? [];
+  const allArtists = artistsRes.data ?? [];
 
   // Conteggio timbri per utente
   const artistNameById = new Map(allArtists.map((a) => [a.display_id, a.name]));

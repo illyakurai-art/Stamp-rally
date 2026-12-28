@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { SECRET_PAIRS } from "@/lib/secret-pairs";
+import { setPendingScan } from "@/lib/pending-scan";
 
 function getBaseUrl(request: NextRequest): string {
   // Usa sempre l'host reale dalla request per evitare che Next.js normalizzi a localhost
@@ -27,31 +28,18 @@ export async function GET(request: NextRequest) {
   } = await supabase.auth.getUser();
 
   if (!user) {
-    const loginUrl = new URL("/auth/login", base);
-    loginUrl.searchParams.set("redirectTo", `/scan/go?token=${encodeURIComponent(token)}`);
-    return NextResponse.redirect(loginUrl);
+    const response = NextResponse.redirect(new URL("/auth/login?scan=1", base));
+    setPendingScan(response, token);
+    return response;
   }
 
   // 2. Cerca l'artista per qr_token esatto
-  const { data: artistExact } = await supabase
+  const { data: artist } = await supabase
     .from("artists")
-    .select("id, name, display_id, qr_token, image_url")
+    .select("name, image_url")
     .eq("qr_token", token)
     .eq("active", true)
     .maybeSingle();
-
-  let artist = artistExact;
-
-  // Fallback: cerca per nome se il qr_token non corrisponde
-  if (!artist) {
-    const searchName = token.toLowerCase().replace("-stamp", "").replace("stamp-", "");
-    const { data: artistsByName } = await supabase
-      .from("artists")
-      .select("id, name, display_id, qr_token, image_url")
-      .eq("active", true)
-      .ilike("name", `%${searchName}%`);
-    artist = artistsByName?.[0] ?? null;
-  }
 
   if (!artist) {
     return NextResponse.redirect(
@@ -61,7 +49,7 @@ export async function GET(request: NextRequest) {
 
   // 3. Inserisci timbro via RPC (SECURITY DEFINER, bypassa RLS)
   const { error: rpcError } = await supabase.rpc("add_stamp", {
-    p_artist_qr_token: artist.qr_token || token,
+    p_artist_qr_token: token,
   });
 
   if (rpcError) {
@@ -83,7 +71,10 @@ export async function GET(request: NextRequest) {
   });
 
   // Obiettivo segreto: completa una coppia → notifica "kk_unlock" (una sola volta)
-  await checkAndUnlockSecret(user.id);
+  // Le query servono solo se l'artista appena timbrato fa parte di una coppia
+  if (SECRET_PAIRS.some((pair) => pair.members.includes(artist.name))) {
+    await checkAndUnlockSecret(user.id);
+  }
 
   const redirectUrl = new URL("/scan/result", base);
   if (artist.name) {

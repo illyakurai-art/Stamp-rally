@@ -1,11 +1,10 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect } from "react";
 import { PrizeSelectionScreen } from "./prize-selection";
 import { GatchaReveal } from "./gatcha-reveal";
 import {
   getAvailableStands,
-  redeemStandCards,
   drawGatchaPrizes,
   type StandInfo,
   type GatchaResult,
@@ -29,8 +28,6 @@ interface RedeemFlowProps {
   onSuccess: () => void;
   onCancel: () => void;
   onCardsAssigned?: (cards: AssignedCard[]) => void;
-  subtractedIdsRef?: React.MutableRefObject<string[]>;
-  completedRef?: React.MutableRefObject<boolean>;
 }
 
 type Step = "loading" | "select" | "drawing" | "gatcha" | "done";
@@ -42,17 +39,11 @@ export function RedeemFlow({
   onSuccess,
   onCancel,
   onCardsAssigned,
-  subtractedIdsRef: externalSubtractedIdsRef,
-  completedRef: externalCompletedRef,
 }: RedeemFlowProps) {
   const [step, setStep] = useState<Step>("loading");
   const [stands, setStands] = useState<StandInfo[]>([]);
   const [gatchaPrizes, setGatchaPrizes] = useState<GatchaResult[]>([]);
   const [selectedCards, setSelectedCards] = useState<SelectedCard[]>([]);
-  const internalCompletedRef = useRef(false);
-  const internalSubtractedIdsRef = useRef<string[]>([]);
-  const completedRef = externalCompletedRef ?? internalCompletedRef;
-  const subtractedIdsRef = externalSubtractedIdsRef ?? internalSubtractedIdsRef;
 
   useEffect(() => {
     if (extraCount === 0) {
@@ -89,19 +80,10 @@ export function RedeemFlow({
     })));
 
     try {
-      // 1. Sottrae card extra dal DB
-      if (ids.length > 0) {
-        const result = await redeemStandCards(ids);
-        if (!result.success) {
-          throw new Error(result.error ?? "Errore sottrazione card");
-        }
-        subtractedIdsRef.current = [...subtractedIdsRef.current, ...ids];
-      }
-
-      // 2. Estrai gatcha
+      // Le card vengono scalate dall'inventario solo alla conferma (redeem_prize)
       if (gatchaCount > 0) {
         setStep("drawing");
-        const prizes = await drawGatchaPrizes(gatchaCount);
+        const prizes = await drawGatchaPrizes(gatchaCount, ids);
         setGatchaPrizes(prizes);
         setStep("gatcha");
       } else {
@@ -112,7 +94,6 @@ export function RedeemFlow({
         }));
         onCardsAssigned?.(assignedCards);
         setStep("done");
-        completedRef.current = true;
         onSuccess();
       }
     } catch {
@@ -120,14 +101,7 @@ export function RedeemFlow({
     }
   };
 
-  const handleGatchaDone = async () => {
-    if (gatchaPrizes.length > 0) {
-      const gatchaIds = gatchaPrizes.map((p) => p.artist_id);
-      const result = await redeemStandCards(gatchaIds);
-      if (!result.success) return;
-      subtractedIdsRef.current = [...subtractedIdsRef.current, ...gatchaIds];
-    }
-
+  const handleGatchaDone = () => {
     // Raccogli tutte le card assegnate (extra + gatcha)
     const assignedCards: AssignedCard[] = [
       ...selectedCards.map((c) => ({ artist_id: c.artist_id, source: "extra" as const })),
@@ -135,7 +109,6 @@ export function RedeemFlow({
     ];
     onCardsAssigned?.(assignedCards);
 
-    completedRef.current = true;
     setStep("done");
     onSuccess();
   };

@@ -88,11 +88,21 @@ export function QrScanner() {
 
       const canvas = canvasRef.current;
       if (!canvas) return;
-      const ctx = canvas.getContext("2d");
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
       if (!ctx) return;
+
+      // Decodifica ~10 volte al secondo invece che a ogni frame: meno CPU e batteria
+      const SCAN_INTERVAL_MS = 100;
+      let lastScan = 0;
 
       const tick = () => {
         if (!mountedRef.current || foundRef.current) return;
+        const scanNow = performance.now();
+        if (scanNow - lastScan < SCAN_INTERVAL_MS) {
+          rafRef.current = requestAnimationFrame(tick);
+          return;
+        }
+        lastScan = scanNow;
         if (video.readyState === video.HAVE_ENOUGH_DATA) {
           canvas.width = video.videoWidth;
           canvas.height = video.videoHeight;

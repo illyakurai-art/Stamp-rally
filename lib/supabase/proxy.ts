@@ -1,6 +1,7 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import { hasEnvVars } from "../utils";
+import { setPendingScan } from "../pending-scan";
 
 export async function updateSession(request: NextRequest) {
   const { pathname } = request.nextUrl;
@@ -63,16 +64,21 @@ export async function updateSession(request: NextRequest) {
   ) {
     const url = request.nextUrl.clone();
     url.pathname = "/auth/sign-up";
+    if (pathname === "/scan/go") {
+      // Conserva la scansione: il timbro arriva dopo registrazione o login
+      url.search = "?scan=1"; // mostra l'avviso "timbro in attesa"
+      const response = NextResponse.redirect(url);
+      setPendingScan(response, request.nextUrl.searchParams.get("token"));
+      return response;
+    }
     return NextResponse.redirect(url);
   }
 
   // --- Logica basata sul ruolo per utenti autenticati ---
   if (user) {
-    // Legge il ruolo dal JWT app_metadata (iniettato dall'hook) o da user_metadata
-    let role =
-      (user as any).app_metadata?.role ??
-      (user as any).user_metadata?.role ??
-      null;
+    // Legge il ruolo solo da app_metadata (iniettato dall'hook).
+    // Mai da user_metadata: l'utente può modificarlo da solo.
+    let role = user.app_metadata?.role ?? null;
 
     // Fallback: se il ruolo non è ancora presente nel JWT (es. vecchio login attivo),
     // interroghiamo il database solo se l'utente sta navigando una rotta protetta.

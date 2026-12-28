@@ -1,7 +1,6 @@
 "use server";
 
 import { createClient } from "@/lib/supabase/server";
-import { revalidatePath } from "next/cache";
 
 export interface StandInfo {
   artist_id: string;
@@ -56,40 +55,11 @@ export async function getAvailableStands(): Promise<StandInfo[]> {
   }));
 }
 
-export async function redeemStandCards(
-  artistIds: string[]
-): Promise<{ success: boolean; error?: string }> {
-  const supabase = await createClient();
-
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return { success: false, error: "Non autenticato" };
-
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("role")
-    .eq("id", user.id)
-    .maybeSingle();
-
-  if (profile?.role !== "staff") {
-    return { success: false, error: "Permesso negato" };
-  }
-
-  const counts = artistIds.map(() => 1);
-  const { error } = await supabase.rpc("redeem_stand_cards", {
-    p_artist_ids: artistIds,
-    p_counts: counts,
-  });
-
-  if (error) {
-    return { success: false, error: error.message };
-  }
-
-  revalidatePath("/admin");
-  return { success: true };
-}
-
+// Estrae le card dagli stand con più scorte, a caso a parità. Le extra appena
+// scelte non sono ancora scalate dal database, quindi si tolgono qui dal conteggio.
 export async function drawGatchaPrizes(
-  count: number
+  count: number,
+  extraIds: string[] = []
 ): Promise<GatchaResult[]> {
   const supabase = await createClient();
 
@@ -104,11 +74,20 @@ export async function drawGatchaPrizes(
 
   if (profile?.role !== "staff") return [];
 
-  const { data } = await supabase.rpc("draw_gatcha_prizes", {
-    p_count: count,
-  });
+  const { data, error } = await supabase.rpc("get_available_stands");
+  if (error) throw new Error(error.message);
 
-  const rpcResults = (data as { artist_id: string; name: string; remaining: number }[]) ?? [];
+  const rpcResults = ((data as { artist_id: string; name: string; remaining: number }[]) ?? [])
+    .map(({ artist_id, name, remaining }) => ({
+      artist_id,
+      name,
+      remaining: remaining - extraIds.filter((id) => id === artist_id).length,
+      order: Math.random(),
+    }))
+    .filter((s) => s.remaining > 0)
+    .sort((a, b) => b.remaining - a.remaining || a.order - b.order)
+    .slice(0, count)
+    .map(({ artist_id, name, remaining }) => ({ artist_id, name, remaining }));
 
   // Fetch prize images for each artist
   const artistIds = rpcResults.map((r) => r.artist_id);

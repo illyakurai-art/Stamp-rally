@@ -87,23 +87,8 @@ export function RedeemNotification({ userId }: { userId: string }) {
       )
       .subscribe();
 
-    // ── Canale 2: postgres_changes su notifications per stamp aggiunti ──
-    const stampChannel = supabase
-      .channel(`stamp-notify-${userId}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "INSERT",
-          schema: "public",
-          table: "notifications",
-          filter: `user_id=eq.${userId}`,
-        },
-        (event) => {
-          const row = event.new as { type: string; payload: StampPayload };
-          if (row.type !== "stamp") return;
-
-          const p = row.payload;
-
+    // ── Timbro aggiunto ──
+    const showStamp = (p: StampPayload) => {
           toast.custom((id) => (
             <div className="w-full max-w-sm rounded-2xl overflow-hidden shadow-2xl border border-emerald-500/30"
               style={{ fontFamily: "inherit" }}>
@@ -133,26 +118,11 @@ export function RedeemNotification({ userId }: { userId: string }) {
           ), { duration: 5000 });
 
           window.dispatchEvent(new CustomEvent("stampsUpdated"));
-        }
-      )
-      .subscribe();
+    };
 
-    // ── Canale 3: postgres_changes per obiettivo segreto sbloccato ──
-    const secretChannel = supabase
-      .channel(`secret-notify-${userId}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "INSERT",
-          schema: "public",
-          table: "notifications",
-          filter: `user_id=eq.${userId}`,
-        },
-        (event) => {
-          const row = event.new as { type: string; payload: { label?: string } };
-          if (row.type !== "kk_unlock") return;
-
-          const label = row.payload?.label ?? "K&K";
+    // ── Obiettivo segreto sbloccato ──
+    const showSecret = (payload: { label?: string } | null) => {
+          const label = payload?.label ?? "K&K";
 
           toast.custom((id) => (
             <div className="w-full max-w-sm rounded-2xl overflow-hidden shadow-2xl border border-yellow-400/50"
@@ -186,11 +156,10 @@ export function RedeemNotification({ userId }: { userId: string }) {
 
           window.dispatchEvent(new CustomEvent("stampsUpdated"));
           window.dispatchEvent(new CustomEvent("kkUnlocked"));
-        }
-      )
-      .subscribe();
+    };
 
-    // ── Canale 4: notifiche card in esaurimento + annunci (polling) ──
+    // ── Card in esaurimento + annunci: lette all'avvio, al ritorno sulla
+    //    pagina e quando il canale 2 segnala una nuova riga (niente polling) ──
     let lowStockShown = false;
     let announcementShown = false;
     const checkNotifications = async () => {
@@ -279,14 +248,45 @@ export function RedeemNotification({ userId }: { userId: string }) {
         }
       }
     };
-    checkNotifications();
-    const notifInterval = setInterval(checkNotifications, 30000);
+    // Una lettura alla volta, altrimenti lo stesso avviso può comparire doppio
+    let queue: Promise<void> = Promise.resolve();
+    const queueCheck = () => {
+      queue = queue.then(checkNotifications).catch(() => {});
+    };
+    const onVisible = () => {
+      if (document.visibilityState === "visible") queueCheck();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+
+    // ── Canale 2: un solo canale per tutte le nuove notifiche dell'utente ──
+    const notificationsChannel = supabase
+      .channel(`notifications-${userId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "notifications",
+          filter: `user_id=eq.${userId}`,
+        },
+        (event) => {
+          const row = event.new as { type: string; payload: unknown };
+          if (row.type === "stamp") showStamp(row.payload as StampPayload);
+          else if (row.type === "kk_unlock") showSecret(row.payload as { label?: string } | null);
+          else if (row.type === "low_stock" || row.type === "announcement") queueCheck();
+        }
+      )
+      // A ogni (ri)connessione recupera ciò che è arrivato nel frattempo
+      .subscribe((status) => {
+        if (status === "SUBSCRIBED") queueCheck();
+      });
+
+    queueCheck();
 
     return () => {
       supabase.removeChannel(redeemChannel);
-      supabase.removeChannel(stampChannel);
-      supabase.removeChannel(secretChannel);
-      clearInterval(notifInterval);
+      supabase.removeChannel(notificationsChannel);
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, [userId, router]);
 
