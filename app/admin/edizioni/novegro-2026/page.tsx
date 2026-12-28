@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { TransformWrapper, TransformComponent, type ReactZoomPanPinchRef } from "react-zoom-pan-pinch";
 import { createClient } from "@/lib/supabase/client";
+import { fetchAll } from "@/lib/fetch-all";
 import { AdminUsersList, type UserEntry } from "@/components/admin-users-list";
 import { AdminStandsList, type StandEntry } from "@/components/admin-stands-list";
 import { AdminQrGrid } from "@/components/admin/admin-qr-grid";
@@ -233,19 +234,17 @@ function UtentiTab({ edition }: { edition: EditionInfo }) {
 
       const profiles = profilesRes.data ?? [];
       const allArtists = artistsRes.data ?? [];
-      const displayIds = profiles.map((u) => u.display_id).filter(Boolean) as string[];
 
-      const allStamps = displayIds.length > 0
-        ? await supabase
-            .from("stamps")
-            .select("user_id, artist_id")
-            .in("user_id", displayIds)
-            .eq("redeemed", false)
-            .gte("stamped_at", edition.start)
-            .lte("stamped_at", edition.end)
-        : { data: [] as { user_id: string; artist_id: string }[] };
-
-      const stamps = allStamps.data ?? [];
+      const stamps = await fetchAll((from, to) =>
+        supabase
+          .from("stamps")
+          .select("user_id, artist_id")
+          .eq("redeemed", false)
+          .gte("stamped_at", edition.start)
+          .lte("stamped_at", edition.end)
+          .order("id")
+          .range(from, to)
+      );
       const artistNameById = new Map(allArtists.map((a) => [a.display_id, a.name]));
 
       const stampsByUserGrouped = new Map<string, string[]>();
@@ -309,16 +308,20 @@ function StandTab({ edition }: { edition: EditionInfo }) {
 
       const displayIds = (artists ?? []).map((a) => a.display_id).filter(Boolean) as string[];
 
-      const { data: stampRows } = displayIds.length > 0
-        ? await supabase
-            .from("stamps")
-            .select("artist_id")
-            .in("artist_id", displayIds)
-            .gte("stamped_at", edition.start)
-            .lte("stamped_at", edition.end)
-        : { data: [] as { artist_id: string }[] };
+      const stampRows = displayIds.length > 0
+        ? await fetchAll((from, to) =>
+            supabase
+              .from("stamps")
+              .select("artist_id")
+              .in("artist_id", displayIds)
+              .gte("stamped_at", edition.start)
+              .lte("stamped_at", edition.end)
+              .order("id")
+              .range(from, to)
+          )
+        : [];
 
-      const stampsByArtist = (stampRows ?? []).reduce<Record<string, number>>(
+      const stampsByArtist = stampRows.reduce<Record<string, number>>(
         (acc, s) => {
           acc[s.artist_id] = (acc[s.artist_id] ?? 0) + 1;
           return acc;

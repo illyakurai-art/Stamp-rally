@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import { createClient } from "@/lib/supabase/server";
 import { AdminStandsList, type StandEntry } from "@/components/admin-stands-list";
 import { getEditionDates } from "@/lib/editions";
+import { fetchAll } from "@/lib/fetch-all";
 
 async function StandsContent() {
   const supabase = await createClient();
@@ -30,16 +31,20 @@ async function StandsContent() {
     .filter(Boolean) as string[];
 
   // Conteggio timbri per artisti filtrati per edizione
-  const { data: stampCounts } = displayIds.length > 0
-    ? await supabase
-        .from("stamps")
-        .select("artist_id")
-        .in("artist_id", displayIds)
-        .gte("stamped_at", edition.start)
-        .lte("stamped_at", edition.end)
-    : { data: [] as { artist_id: string }[] };
+  const stampCounts = displayIds.length > 0
+    ? await fetchAll((from, to) =>
+        supabase
+          .from("stamps")
+          .select("artist_id")
+          .in("artist_id", displayIds)
+          .gte("stamped_at", edition.start)
+          .lte("stamped_at", edition.end)
+          .order("id")
+          .range(from, to)
+      )
+    : [];
 
-  const stampsByArtist = (stampCounts ?? []).reduce<Record<string, number>>(
+  const stampsByArtist = stampCounts.reduce<Record<string, number>>(
     (acc, s) => {
       acc[s.artist_id] = (acc[s.artist_id] ?? 0) + 1;
       return acc;
