@@ -133,6 +133,19 @@ export function UserSettings() {
     }
     setPwdLoading(true);
     const supabase = createClient();
+
+    // Un telefono lasciato sbloccato non deve bastare per cambiare la password
+    const { data: { user } } = await supabase.auth.getUser();
+    const { error: currentPwdError } = await supabase.auth.signInWithPassword({
+      email: user?.email ?? "",
+      password: currentPwd,
+    });
+    if (currentPwdError) {
+      setPwdError("La password attuale non è corretta");
+      setPwdLoading(false);
+      return;
+    }
+
     const { error } = await supabase.auth.updateUser({ password: newPwd });
     if (error) {
       setPwdError(error.message);
